@@ -1,8 +1,8 @@
 # Dokobot Remote Browser Skill
 
-A clean, reusable Agent skill for using a **remote real browser** through **Dokobot CLI over SSH**.
+A clean Agent skill for using a **remote real browser** through **Dokobot CLI over SSH**.
 
-The controller does not scrape from its own IP. It asks a browser host to run `dokobot read --local`, and receives rendered Markdown back over SSH.
+The controller does not scrape from its own IP and does not run a second browser stack. It asks an SSH-reachable browser host to run `dokobot read --local`, then receives rendered Markdown back over stdout.
 
 ```text
 Agent / controller
@@ -10,30 +10,60 @@ Agent / controller
       └─ Browser host
           ├─ Dokobot CLI
           ├─ Dokobot native bridge
-          └─ Chrome / Edge / Brave / Arc + logged-in session
+          └─ Chrome / Edge / Brave / Arc + browser session
 ```
 
-## JTBD
+## What this is for
 
 Use this pattern when an Agent needs to:
 
-- search the web from a stable, trusted browser environment;
-- read JavaScript-heavy pages as rendered text;
-- reuse existing login/cookie/session state without sharing passwords with the Agent;
-- bypass poor VPS search quality, bot-detection, geolocation, or IP reputation issues;
+- search from a stable, trusted browser environment;
+- read JavaScript-rendered pages as Markdown;
+- reuse existing browser cookies/login state without sharing site passwords with the Agent;
+- avoid poor VPS search quality, bot-detection, geolocation, or IP reputation issues;
 - keep browser execution on a long-lived desktop while the Agent runs elsewhere.
 
-The job is not “remote desktop”. The job is **remote browser reading**: a command in, clean Markdown out.
+The job is not remote desktop and not crawler infrastructure. The job is:
+
+> command in, rendered Markdown out.
+
+## Current best practice
+
+Do not duplicate Dokobot or build another browser wrapper unless there is a concrete gap.
+
+Preferred flow:
+
+1. SSH to the browser host.
+2. Run:
+
+   ```bash
+   dokobot --version && dokobot doko list
+   ```
+
+3. If `doko list` shows multiple local bridges, pick one device id for the run.
+4. Search by reading a rendered search URL:
+
+   ```bash
+   dokobot read --local --device "DEVICE_ID" "https://www.google.com/search?q=RAG+pipeline+best+practices&num=10&hl=en&gl=us"
+   ```
+
+5. Deep-read selected results:
+
+   ```bash
+   dokobot read --local --device "DEVICE_ID" "https://example.com/article"
+   ```
+
+6. Fall back to another search tool only if SSH, Dokobot, the bridge, or the browser host is down.
+
+If exactly one local bridge exists, `--device` can be omitted. In automated Agent workflows, detecting and passing the device explicitly is more robust.
 
 ## Boundary conditions
-
-This works when all of these are true:
 
 ### Controller side
 
 - Can reach the browser host over SSH, VPN, private network, or Tailscale.
 - Has an SSH client or library, for example `ssh`, `ssh2`, Paramiko, Fabric, etc.
-- Stores host credentials or SSH keys outside prompts and repositories.
+- Stores credentials outside prompts and repositories.
 
 ### Browser host side
 
@@ -42,13 +72,13 @@ This works when all of these are true:
   - macOS/Linux: `sshd` or equivalent.
 - Has Node.js/npm and `@dokobot/cli` installed.
 - `dokobot` is available in the non-interactive SSH shell `PATH`.
-- Has a supported browser installed: Chrome, Edge, Brave, or Arc.
+- Has Chrome, Edge, Brave, or Arc installed.
 - Has the Dokobot browser extension installed.
 - Has the Dokobot native bridge installed and connected:
 
-```bash
-dokobot install-bridge
-```
+  ```bash
+  dokobot install-bridge
+  ```
 
 - The target browser session is alive enough for the bridge to respond.
 - The user profile/cookies needed for logged-in pages exist on that browser host.
@@ -57,7 +87,7 @@ dokobot install-bridge
 
 - Do not expose Chrome DevTools ports publicly.
 - Prefer private networking: Tailscale, WireGuard, private LAN, or a locked-down SSH bastion.
-- Treat the browser host as a privileged machine: the Agent can read whatever that browser session can read.
+- Treat the browser host as privileged: the Agent can read whatever that browser session can read.
 - Keep credentials in env vars, secret files, or vaults. Never commit them.
 
 ## Non-goals
@@ -68,50 +98,13 @@ This skill is not for:
 - CAPTCHA solving;
 - bypassing per-site authorization or anti-abuse rules;
 - high-concurrency crawling;
-- replacing browser automation frameworks like Playwright when DOM-level actions are required.
-
-## Core commands
-
-Health check:
-
-```bash
-dokobot --version
-dokobot doko list
-```
-
-Read a page through the remote browser:
-
-```bash
-dokobot read --local "https://example.com"
-```
-
-Search by reading a rendered search-results page:
-
-```bash
-dokobot read --local "https://www.google.com/search?q=RAG+pipeline+best+practices&num=10&hl=en&gl=us"
-```
-
-`dokobot search` may require Dokobot cloud/API configuration. For local, free, browser-backed search, prefer `dokobot read --local <search-url>`.
-
-## Agent workflow
-
-1. Load `SKILL.md`.
-2. Run a health check on the browser host.
-3. Build a search URL or target URL.
-4. SSH into the browser host and execute `dokobot read --local`.
-5. Parse the Markdown response.
-6. Deep-read selected results with more `dokobot read --local` calls.
-7. Fall back to another search tool only when the bridge, browser, or SSH path is down.
-
-## Example SSH command
-
-```bash
-ssh user@browser-host 'dokobot read --local "https://www.google.com/search?q=remote+browser+automation&num=10"'
-```
-
-For Windows hosts, ensure your SSH default shell can run `dokobot` and quote URLs correctly. PowerShell is usually the least painful choice.
+- replacing Playwright/CDP when DOM-level interaction is required.
 
 ## Optional helper script
+
+This repository includes `scripts/dokobot-ssh-read.js` as a small convenience helper for SSH credentials and shell quoting.
+
+It is optional. The skill itself intentionally stays centered on the official Dokobot CLI.
 
 Install dependencies:
 
@@ -122,11 +115,11 @@ npm install
 Configure credentials via environment variables:
 
 ```bash
-export DOKOBOT_SSH_HOST="100.x.y.z"
+export DOKOBOT_SSH_HOST="browser-host-or-private-ip"
 export DOKOBOT_SSH_USER="agent"
-export DOKOBOT_SSH_PASSWORD="..."      # or use DOKOBOT_SSH_KEY
+export DOKOBOT_SSH_PASSWORD="***"        # or use DOKOBOT_SSH_KEY
 export DOKOBOT_REMOTE_SHELL="powershell" # posix | powershell | cmd
-export DOKOBOT_DEVICE="..."              # optional; needed when doko list shows multiple bridges
+export DOKOBOT_DEVICE="..."              # optional; useful when multiple bridges exist
 ```
 
 Health check:
@@ -157,12 +150,36 @@ See `examples/env.example` for all variables.
 | `dokobot: command not found` | CLI not installed or not in non-interactive shell `PATH` | Install `@dokobot/cli`; fix PATH for SSH shell |
 | No local device in `doko list` | Bridge/browser not connected | Restart browser, reload extension, rerun `dokobot install-bridge` |
 | Multiple bridges found | More than one local browser bridge is connected | Pass `--device <id>` or set `DOKOBOT_DEVICE` from `dokobot doko list` |
-| `--local` not recognized with `search` | `--local` is for `read` / local bridge operations | Use `dokobot read --local <search-url>` |
-| Empty or partial page | Page blocks automation, requires interaction, or needs scrolling | Add Dokobot options such as screens/timeout, or use manual/browser automation |
-| Logged-in content missing | Browser host is not logged in under the active browser profile | Log in on the browser host |
+| `dokobot search` is unavailable or needs API config | Local browser mode is handled by `read --local` | Build a search URL and use `dokobot read --local <search-url>` |
+| Empty or partial page | Page blocks automation, requires interaction, or needs more wait/scroll | Tune Dokobot read options or use manual/browser automation |
+| Logged-in content missing | Browser host is not logged in under the active profile | Log in on the browser host |
+| Social detail page blocked while list works | Site uses token/referer validation | Use search/list pages as boundary data; do not assume details are readable |
+
+## Validation snapshot
+
+A practical regression pass should include:
+
+- health/version/device list;
+- Google English search;
+- Google Chinese search;
+- Google News tab;
+- a static deep-read page;
+- a JavaScript-heavy page;
+- one social/community page if relevant;
+- a small `2-3` concurrency burst.
+
+Reference Hermes run on 2026-04-28 after explicit device handling:
+
+- 20/20 cases OK;
+- average ~9s;
+- p90 ~13s;
+- max ~16s;
+- tested Google English/Chinese/News, Reddit, YouTube, Wikipedia, GitHub, and a social search-list boundary case.
 
 ## Minimal mental model
 
-The remote machine is not a proxy. It is the browser.
+The remote machine is not a proxy.
 
-The Agent only sends commands and reads Markdown.
+The remote machine is the browser.
+
+The Agent only sends Dokobot commands and reads Markdown.
