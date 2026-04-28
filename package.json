@@ -1,0 +1,15 @@
+{
+  "name": "dokobot-remote-browser-skill",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Generic Agent skill for using a remote browser host with Dokobot CLI over SSH.",
+  "license": "MIT",
+  "type": "commonjs",
+  "scripts": {
+    "help": "node scripts/dokobot-ssh-read.js --help",
+    "health": "node scripts/dokobot-ssh-read.js --health"
+  },
+  "dependencies": {
+    "ssh2": "^1.17.0"
+  }
+}
